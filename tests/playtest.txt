@@ -1,0 +1,52 @@
+symbols hexgl.noi
+
+echo boot: display on, road+ship visible, sane initial state
+run 60
+expectvdp display 1
+expectcolors 6
+expect pos == 0 w2
+expect shipx == 128 s16
+expect bank == 2 w1
+screenshot shots/00_boot.ppm
+
+echo throttle: Button 1 accelerator builds speed and advances the video position
+hold 1
+waituntil speed > 0 30 w2
+waituntil pos > 4 240 w2
+screenshot shots/01_moving.ppm
+hold none
+echo coast after button release
+waituntil speed == 0 240 w2
+
+echo throttle: UP also accelerates (alternate)
+hold up
+waituntil speed > 0 30 w2
+hold none
+waituntil speed == 0 240 w2
+
+echo steer left: ship moves left and banks
+hold left
+waituntil shipx < 100 180 s16
+waituntil bank < 2 60 w1
+screenshot shots/02_left.ppm
+hold none
+
+echo steer right: ship moves right and banks the other way
+hold right
+waituntil shipx > 150 240 s16
+waituntil bank > 2 60 w1
+screenshot shots/03_right.ppm
+hold none
+
+echo lap wrap: teleport near the end, throttle, confirm pos wraps back low
+poke posf 0x8AC0 w2
+hold up
+run 30
+waituntil pos < 20 240 w2
+run 90
+expectvdp display 1
+expectcolors 6
+screenshot shots/04_wrapped.ppm
+hold none
+
+echo done
