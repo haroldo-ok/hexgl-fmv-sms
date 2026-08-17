@@ -46,7 +46,9 @@ stages. Only the first three touch HexGL; the last two are the SMS runtime.
    Materials are a custom **toon `ShaderMaterial`** (smooth normals, N·L
    quantised into 2 hard bands + ambient floor) plus **inverted-hull outlines**
    — no textures. Frames are rendered at 16:9 then vertically cropped to a
-   letterboxed 256×96 window (avoids fish-eye). Output: raw RGB frames.
+   letterboxed 256×96 window (avoids fish-eye). Frames are sampled uniformly by
+   arc length; optional curvature weighting (`--turnk`) and a content-aware
+   schedule (`plan_frames.py`) are available. Output: raw RGB frames.
 
 3. **Quantise to the SMS palette** — `capture/quantize_frames.py`
    Median-cut to ≤16 colours snapped to the SMS 2-bit-per-channel space, with a
@@ -60,11 +62,15 @@ stages. Only the first three touch HexGL; the last two are the SMS runtime.
 
 5. **Runtime** — `main.c` + `smsvideo.c`
    `main.c` runs the ship sim (throttle → `posf` in 11.5 fixed-point → `pos`;
-   steering → `shipx`/`bank`) and draws the ship sprites; `smsvideo.c` seeks the
-   road stream to `pos` each frame (`apply_delta` for a single step,
-   `apply_snapshot`/`seek` on lap-wrap). `mkrom.py` then splices the video banks
-   after the 32 KB code ROM, pads to a power of two, and fixes the SEGA checksum
-   and size header.
+   steering → `shipx`/`bank`) and draws the ship sprites; `smsvideo.c` streams the
+   road to `pos`. Because a busy position can need more tile updates than fit one
+   VBlank, the decoder is **resumable and applies each position across up to two
+   VBlanks** (≤24 tiles each, ~48 per position): `smsvideo_begin_delta` stages a
+   position, `smsvideo_step` uploads a VBlank's worth and reports when done, and
+   the video only advances once the current position is fully painted. `seek`
+   (snapshot + replay, display OFF) is used on boot and lap-wrap. `mkrom.py` then
+   splices the video banks after the 32 KB code ROM, pads to a power of two, and
+   fixes the SEGA checksum and size header.
 
 The player ship sprites are pre-rendered separately by `tools/render_ship.py`
 (five bank frames, hard-left … hard-right, 60 tiles total).
@@ -146,10 +152,21 @@ gen/                   generated: video_data.{c,h}, bank_data.bin, ship_data.{c,
 ## Limitations & notes
 
 - **1-track / 1-ship test build.** One lap, one ship, as scoped.
-- **Turn spikes.** Mean error is ~4%, but the single sharpest hairpin peaks
-  higher for a few frames (the full-width horizon line shifts a whole tile-row).
-  It's a brief blip in motion; finer sampling is blocked by the encoder's
-  65 535-tile dictionary cap.
+- **Streaming budget / trailing.** The SMS can repaint only ~24 of 384 tiles per
+  VBlank (~6%). When a lot changes at once — a turn, or **buildings leaving the
+  frame and their cells reverting to sky** — a single-VBlank budget can't keep up
+  and stale tiles trail in the sky. Two things address this: (1) the encoder and
+  its verifier model *delta-only* forward play honestly (no free snapshot resets),
+  so vacated cells stay high-priority until actually cleared rather than being
+  orphaned; and (2) the runtime spends **two VBlanks per position** (≤24 tiles
+  each), which doubles the effective budget and roughly halves reconstruction
+  error (≈10% → ≈4% mean). A side effect is that heavy positions display for two
+  frames, so the video plays a touch slower through very busy sections.
+- **Turn spikes.** The single sharpest hairpin still peaks higher for a few frames
+  (the full-width horizon shifts a whole tile-row). Frames are sampled uniformly
+  by arc length; `capture.js` also supports curvature weighting (`--turnk`) and a
+  content-aware schedule (`plan_frames.py` + `--distfile`) if you want to trade
+  straights for turns.
 - **Look, not textures.** It's a clean cel/vector aesthetic (banded road, dusk
   sky, outlined skyscrapers), not the textured sunset cityscape — that's the
   trade that makes it fit the SMS.

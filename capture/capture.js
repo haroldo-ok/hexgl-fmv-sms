@@ -194,8 +194,44 @@ for (let i = 1; i <= NP; i++) {
 }
 const total = cum[NP];
 const SPAN = parseFloat(arg('span', '1'));   // fraction of the loop to cover
+const TURNK = parseFloat(arg('turnk', '0')); // curvature weight (0 = uniform arc)
 console.log('path points:', NP, 'loop length (world):', total.toFixed(0),
-  'span:', SPAN, '=>', (SPAN * total).toFixed(0), 'units');
+  'span:', SPAN, 'turnk:', TURNK);
+
+// Adaptive frame distribution: accumulate a cost of arc length plus TURNK * the
+// heading change, then space frames uniformly in that cost. This packs more
+// frames into sharp turns (where the whole scene sweeps) so no single
+// position->position delta overflows the ~24-tile VBlank budget and corrupts.
+const tang = [];
+for (let i = 0; i < NP; i++)
+  tang.push(new THREE.Vector3().copy(P[(i + 1) % NP]).subSelf(P[(i - 1 + NP) % NP]).normalize());
+const cost = [0];
+for (let i = 1; i <= NP; i++) {
+  const ds = P[(i - 1) % NP].distanceTo(P[i % NP]);
+  const d = Math.max(-1, Math.min(1, tang[(i - 1) % NP].dot(tang[i % NP])));
+  cost.push(cost[i - 1] + ds + TURNK * Math.acos(d));
+}
+const totalCost = cost[NP];
+function distForCost(c) {
+  c = Math.max(0, Math.min(totalCost, c));
+  let lo = 0, hi = NP;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (cost[m] < c) lo = m + 1; else hi = m; }
+  const i = Math.max(1, lo);
+  const seg = Math.max(1e-6, cost[i] - cost[i - 1]);
+  const t = (c - cost[i - 1]) / seg;
+  return cum[i - 1] + (cum[i] - cum[i - 1]) * t;
+}
+function frameDistance(f) {
+  if (DISTS) return DISTS[Math.min(f, DISTS.length - 1)];
+  return TURNK <= 0 ? (f / NFRAMES) * SPAN * total
+                    : distForCost((f / NFRAMES) * SPAN * totalCost);
+}
+// optional explicit per-frame arc-distance schedule (content-aware planning)
+const DISTFILE = arg('distfile', null);
+const DISTS = DISTFILE
+  ? fs.readFileSync(DISTFILE, 'utf8').trim().split(/\s+/).map(Number)
+  : null;
+if (DISTS) console.log('using distfile:', DISTFILE, DISTS.length, 'distances');
 
 function sampleAt(dist) {
   dist = ((dist % total) + total) % total;
@@ -277,7 +313,7 @@ function savePreviewFull(name) {
 
 const single = arg('single', null);
 if (single !== null) {
-  const d = (parseFloat(single) / NFRAMES) * SPAN * total;
+  const d = frameDistance(parseFloat(single));
   const s = sampleAt(d);
   placeCamera(s.p, s.fwd, s.up);
   renderer.render(scene, camera);
@@ -287,7 +323,7 @@ if (single !== null) {
 }
 
 for (let f = 0; f < NFRAMES; f++) {
-  const d = (f / NFRAMES) * SPAN * total;
+  const d = frameDistance(f);
   const s = sampleAt(d);
   placeCamera(s.p, s.fwd, s.up);
   renderer.render(scene, camera);

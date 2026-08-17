@@ -14,7 +14,7 @@ VH := 96
 VN := 1120
 ENC := python3 smsvideo.py encode --frames frames.bin --w $(VW) --h $(VH) \
        --nframes $(VN) --tile-y 6 --cell-tile0 64 --blank-tile 60 --data-bank0 2 \
-       --snapivl 6 --thresh 6 --maxupd 24 --palette pal.bin --out gen
+       --snapivl 6 --thresh 6 --maxupd 48 --palette pal.bin --out gen
 
 all: $(PROG).sms
 

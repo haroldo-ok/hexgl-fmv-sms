@@ -19,10 +19,13 @@
 #include "video_data.h"
 
 extern unsigned int smsvideo_shown_pos;   /* position currently in VRAM */
+extern unsigned char smsvideo_busy;        /* 1 while a delta is mid-apply */
 
 void smsvideo_load_palette(void);          /* loads bg_palette */
 void smsvideo_build_tilemap(void);         /* paint the fixed cell->slot map */
-void smsvideo_apply_delta(unsigned int pos);      /* one position forward */
+void smsvideo_apply_delta(unsigned int pos);      /* one position forward (full) */
+void smsvideo_begin_delta(unsigned int pos);      /* start chunked apply of pos */
+unsigned char smsvideo_step(void);                /* apply <=STEP_TILES; 1=done */
 void smsvideo_apply_snapshot(unsigned int snap);  /* full repaint (display OFF) */
 void smsvideo_seek(unsigned int pos);             /* snapshot + replay (OFF) */
 

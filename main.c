@@ -43,7 +43,7 @@ static void draw_ship(void)
     SMS_finalizeSprites();
 }
 
-static void update_physics(void)
+static void update_input(void)
 {
     unsigned short keys = SMS_getKeysStatus();
 
@@ -55,16 +55,7 @@ static void update_physics(void)
         speed = (speed > FRICTION) ? speed - FRICTION : 0;
     }
 
-    /* advance the sim; video position is derived from it */
-    posf += speed;
-    wrapped = 0;
-    if ((posf >> 5) >= VID_FRAMES) {
-        posf -= (unsigned int)VID_FRAMES << 5;
-        wrapped = 1;
-    }
-    pos = posf >> 5;
-
-    /* steering: move ship laterally + bank the sprite */
+    /* steering: move ship laterally + bank the sprite (every frame) */
     if (keys & PORT_A_KEY_LEFT) {
         shipx -= STEER;  if (lean > -6) lean--;
     } else if (keys & PORT_A_KEY_RIGHT) {
@@ -80,6 +71,20 @@ static void update_physics(void)
     else if (lean >= 4)  bank = 4;
     else if (lean > 0)   bank = 3;
     else                 bank = 2;
+}
+
+/* Advance the video position from the sim. Called only when the tile decoder is
+ * idle, so a heavy position that needs two VBlanks pauses the advance for a
+ * frame instead of forcing >24 tile uploads into a single VBlank. */
+static void advance_video(void)
+{
+    posf += speed;
+    wrapped = 0;
+    if ((posf >> 5) >= VID_FRAMES) {
+        posf -= (unsigned int)VID_FRAMES << 5;
+        wrapped = 1;
+    }
+    pos = posf >> 5;
 }
 
 void main(void)
@@ -102,16 +107,25 @@ void main(void)
     SMS_displayOn();
 
     for (;;) {
-        update_physics();                    /* RAM only -> pos, shipx, bank  */
+        update_input();                      /* keys -> speed, steering       */
         draw_ship();                         /* build sprite list in RAM      */
         SMS_waitForVBlank();
         SMS_copySpritestoSAT();              /* push sprites first            */
         if (wrapped) {                       /* lap wrap: seek with display off */
+            wrapped = 0;
             SMS_displayOff();
             smsvideo_seek(pos);
             SMS_displayOn();
-        } else if (pos != smsvideo_shown_pos) {
-            smsvideo_apply_delta(pos);       /* one small step, fits VBlank   */
+        } else if (smsvideo_busy) {
+            smsvideo_step();                 /* finish this position (2nd VBlank) */
+        } else {
+            advance_video();                 /* posf += speed -> pos          */
+            if (!wrapped && pos != smsvideo_shown_pos) {
+                unsigned int nxt = smsvideo_shown_pos + 1;
+                if (nxt >= VID_FRAMES) nxt = 0;
+                smsvideo_begin_delta(nxt);   /* up to 24 tiles now,           */
+                smsvideo_step();             /* the rest next VBlank if needed */
+            }
         }
     }
 }
